@@ -11,8 +11,8 @@ permissions: {contents: read}
 # Update all three pins together, after reviewing the canonical PR head.
 env:
   BASE_SHA: 'bc34f8709443ea3293d0ebbed696dacad2e93bef'
-  REVIEWED_HEAD: 'b2246ce9ee18fa02718f6cf7221a957d0d00e81b'
-  MERGE_SHA: 'ab5dad2893550e99edcd24dd35271e0eed53f1c3'
+  REVIEWED_HEAD: 'e3ad431fbe82ade9d750614b6d65230979bebf3e'
+  MERGE_SHA: 'a5341fb5a7e3720e9dc9d458c4ec86114755c774'
 
 jobs:
   offline:
@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: &checkout actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with: {path: control, persist-credentials: false}
+        with: {path: control, fetch-depth: 2, persist-credentials: false}
       - uses: *checkout
         with: &reviewed
           repository: NVIDIA/cudf-spark
@@ -37,6 +37,7 @@ jobs:
           persist-credentials: false
       - name: Check lifecycle, workload, cleanup and standalone selection without credentials
         working-directory: reviewed
+        env: {FORK_DB_V2_SHA: '${{ vars.FORK_DB_V2_SHA }}'}
         run: |
           /usr/bin/python3 -IB -m unittest discover -s .github/workflows/databricks-ci
           /usr/bin/python3 -IB -m unittest discover -s jenkins/databricks/tests -p '*test*.py'
@@ -48,14 +49,14 @@ jobs:
     if: >-
       github.repository == 'pxLi/cudf-spark' && github.event_name == 'push' &&
       github.ref == 'refs/heads/validation/gpu-ci-17162-20261127' &&
-      github.sha == vars.FORK_DB_V2_SHA && github.run_attempt == 1
+      vars.FORK_DB_V2_SHA != '' && github.run_attempt == 1
     environment: gpu-ci-sandbox
     concurrency: {group: fork-v2-one-aws2-cell, cancel-in-progress: false}
     runs-on: ubuntu-latest
     timeout-minutes: 185
     steps:
       - uses: *checkout
-        with: {ref: '${{ github.sha }}', path: control, persist-credentials: false}
+        with: {ref: '${{ github.sha }}', path: control, fetch-depth: 2, persist-credentials: false}
       - uses: *checkout
         with: *reviewed
       - uses: *checkout

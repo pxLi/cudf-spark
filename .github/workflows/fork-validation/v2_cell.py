@@ -75,14 +75,23 @@ exec bash "$(dirname "$0")/build.sh" "$@"
 
 
 def gate():
+    """Require the protected fork merge to contain exactly the reviewed control tree."""
     sha = os.environ.get("FORK_DB_V2_SHA", "")
-    if (not re.fullmatch(r"[a-f0-9]{40}", sha) or os.environ.get("GITHUB_SHA") != sha
-            or os.environ.get("GITHUB_WORKFLOW_SHA") != sha or os.environ.get("GITHUB_REPOSITORY") != REPO
+    delivery = os.environ.get("GITHUB_SHA", "")
+    if (not all(re.fullmatch(r"[a-f0-9]{40}", s) for s in (sha, delivery))
+            or os.environ.get("GITHUB_WORKFLOW_SHA") != delivery or os.environ.get("GITHUB_REPOSITORY") != REPO
             or os.environ.get("GITHUB_REF") != REF or os.environ.get("GITHUB_EVENT_NAME") != "push"
             or os.environ.get("GITHUB_WORKFLOW_REF") != f"{REPO}/{WORKFLOW}@{REF}"
-            or os.environ.get("GITHUB_RUN_ATTEMPT") != "1"
-            or subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip() != sha):
-        raise ValueError("Expected the reviewed controller SHA on the first attempt of the fork validation push")
+            or os.environ.get("GITHUB_RUN_ATTEMPT") != "1"):
+        raise ValueError("Expected the first attempt of the protected fork validation push")
+    git = ["git", "--no-replace-objects", "-C", str(ROOT)]
+    commit, tree, *parents = subprocess.check_output([*git, "show", "-s", "--format=%H %T %P", "HEAD"],
+                                                      text=True).split()
+    if commit != delivery or len(parents) != 2 or parents[1] != sha:
+        raise ValueError("Fork delivery must be a merge of the pinned control PR head")
+    reviewed_tree = subprocess.check_output([*git, "rev-parse", sha + "^{tree}"], text=True).strip()
+    if tree != reviewed_tree:
+        raise ValueError("Fork merge changed the reviewed control tree")
 
 
 def project_checkout(candidate):
@@ -208,13 +217,13 @@ def main():
     parser.add_argument("operation", choices=("offline", "preflight", "run", "cleanup"))
     op = parser.parse_args().operation
     candidate = Path(os.environ["GITHUB_WORKSPACE"]).resolve() / "candidate"
+    gate()
     if op == "offline":
         project_checkout(candidate)
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from v2_fixture import exercise
         exercise(candidate)
         return
-    gate()
     if op == "preflight":
         project_checkout(candidate)
         live_pr()
