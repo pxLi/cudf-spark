@@ -29,7 +29,7 @@ python3 "$prod/check-reports.py" 2.12 330 ut2 fixture.SelectedSuite
 mkdir -p "$RUNNER_TEMP/evidence/scala-selected" "$RUNNER_TEMP/evidence/scala-mixed"
 cp "$reports"/TEST-*.xml "$RUNNER_TEMP/evidence/scala-selected/"
 rm -rf -- "$reports"
-mvn -B -ntp -o -pl tests test -Dsuites=fixture.SelectedSuite
+mvn -B -ntp -pl tests test -Dsuites=fixture.SelectedSuite
 set +e
 python3 "$prod/check-reports.py" 2.12 330 ut2 fixture.SelectedSuite > gate-mixed.log 2>&1
 status=$?
