@@ -1,0 +1,57 @@
+name: Fork targeted CPU controls
+on:
+  push:
+    branches: [validation/17162-targets-8cbed59]
+permissions: {}
+jobs:
+  targets:
+    if: github.repository == 'pxLi/cudf-spark'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Read public fixture and verify the production sources
+        run: |
+          set -euo pipefail
+          git init --quiet
+          git fetch --quiet --depth=1 https://github.com/pxLi/cudf-spark.git "$GITHUB_SHA"
+          git checkout --quiet --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          pin=8cbed59fe8afa7000ce0574afbf8a1b5eac05c23
+          while IFS= read -r file; do
+            curl --fail --silent --show-error --retry 2 "https://raw.githubusercontent.com/pxLi/cudf-spark/$pin/${file#pinned/}" | cmp "$file" -
+          done < <(git ls-files pinned)
+          echo "Verified production scripts and config against $pin"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/evidence"
+      - name: Execute the selected ScalaTest suite and reject mixed JUnit
+        run: bash fixture/ut.sh
+      - name: Prepare the real pytest fixture
+        if: '!cancelled()'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pytest-venv"
+          "$RUNNER_TEMP/pytest-venv/bin/python" -m pip -q install pytest==8.4.2
+          for mode in pass fail; do FAULT=$mode bash fixture/it.sh setup; done
+      - name: Execute only the two selected pytest parameters
+        if: '!cancelled()'
+        env: {FAULT: pass}
+        run: bash fixture/it.sh run && bash fixture/it.sh verify
+      - name: Inject one pytest assertion failure
+        id: negative
+        if: '!cancelled()'
+        continue-on-error: true
+        env: {FAULT: fail}
+        run: bash fixture/it.sh run
+      - name: Verify the failed case was retained and no full-shard retry ran
+        if: '!cancelled()'
+        env: {FAULT: fail, OUTCOME: '${{ steps.negative.outcome }}'}
+        run: |
+          test "$OUTCOME" = failure
+          bash fixture/it.sh verify
+      - name: Save JUnit from the isolated controls
+        if: '!cancelled()'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: targeted-junit
+          path: ${{ runner.temp }}/evidence
+          retention-days: 3
