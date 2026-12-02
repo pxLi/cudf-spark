@@ -1,0 +1,38 @@
+name: Validate GPU Maven key
+on:
+  push:
+    branches: [validation/17162-cache-fix-e3ad]
+permissions:
+  contents: read
+jobs:
+  key:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        scala: ['2.12', '2.13']
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Reproduce the real worker image and test both lookups
+        shell: bash
+        env:
+          IMAGE: ghcr.io/nvidia/cudf-spark/spark-build@sha256:081835b6ee9eaa8874e717da580022383b1481621e814ffd04056db9c9bda589
+          SCALA: ${{ matrix.scala }}
+          GPU_ARCH: amd64
+          BRANCH: main
+          INPUT_HASH: 041fbb05ee9d4ae78120ad152ccf398978b1803ff9361c201d2a31be2686e27c
+          PREMERGE_HASH: 96ac2c92bd3e9721d007ea25cf8c9d8afca50fe76f2171b2647a6088138661f3
+        run: |
+          set -euo pipefail
+          docker pull "$IMAGE"
+          docker run --rm --entrypoint bash "$IMAGE" -c '! command -v curl && command -v mvn'
+          command -v curl
+          bash .github/workflows/gpu-ci/cache-key.sh | tee "$RUNNER_TEMP/keys"
+          grep -E "^full=spark-maven-Linux-X64-${SCALA}-main-s1\." "$RUNNER_TEMP/keys"
+          if SCALA=invalid bash .github/workflows/gpu-ci/cache-key.sh > "$RUNNER_TEMP/invalid"; then
+            exit 1
+          fi
+          test ! -s "$RUNNER_TEMP/invalid"
