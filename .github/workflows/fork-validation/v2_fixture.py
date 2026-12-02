@@ -6,6 +6,7 @@
 import ast
 from contextlib import ExitStack
 import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -14,7 +15,8 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 import v2_cell as cell
-sys.path.insert(0, str(cell.ROOT / "jenkins/databricks/tests"))
+import workload_v2
+sys.path.insert(0, str(cell.REVIEWED / "jenkins/databricks/tests"))
 from test_gha_attempts import Workspace
 
 
@@ -56,14 +58,17 @@ def cycle(candidate, outcome):
         assert plan["source"] == cell.SOURCE and plan["runtime"] == "17.3" and plan["spark"] == "4.0.0"
         assert plan["phase"] == label and plan["mode"] == "CI_PART1"
         launcher = label + ".sh"
-        wrapper = "product-" + launcher
-        assert launchers[wrapper] == (cell.ROOT / "jenkins/databricks" / launcher).read_text()
+        assert launcher not in launchers and "fork-" + launcher in launchers
+        assert launchers["capture.py"].endswith((cell.workload.HERE / "capture_console.py").read_text())
+        with TemporaryDirectory() as staged, patch.object(workload_v2, "SOURCE", candidate):
+            workload_v2.stage_launchers(cell.MERGE, label, Path(staged))
+            assert Path(staged, launcher).read_bytes() == (candidate / "jenkins/databricks" / launcher).read_bytes()
         if label == "build":
-            assert plan["seed"] == "f" * 64 and "d" * 64 in launchers["build.sh"]
+            assert plan["seed"] == "f" * 64 and "d" * 64 in launchers["fork-build.sh"]
             assert "/fork-validation/maven-releases-v1.tar" in launchers["maven_seed_v2.py"].splitlines()[1]
         rc, counts = 0, [1, 0, 0]
         if label == "test":
-            assert launchers["test.sh"] == cell.TEST
+            assert launchers["fork-test.sh"] == cell.TEST
             name = "test_other" if outcome == "wrong case" else "test_simple_range"
             child = "<skipped/>" if outcome == "skipped" else ""
             root = Path(tmp) / "run_dir"
@@ -117,5 +122,38 @@ def cycle(candidate, outcome):
 
 
 def exercise(candidate):
+    pr = {"number": 17162, "id": 5505730976, "state": "open", "mergeable": True,
+          "base": {"ref": "main", "repo": {"full_name": "NVIDIA/cudf-spark"}, "sha": cell.BASE},
+          "head": {"sha": cell.HEAD}, "merge_commit_sha": cell.MERGE}
+    for changes in ({}, {"id": 1}, {"state": "closed"}, {"head": {"sha": cell.BASE}},
+                    {"merge_commit_sha": cell.BASE}, {"base": {**pr["base"], "sha": cell.HEAD}}):
+        with patch.object(subprocess, "check_output", return_value=json.dumps({**pr, **changes})):
+            try:
+                cell.live_pr()
+            except ValueError:
+                assert changes
+            else:
+                assert not changes, "Stale or unrelated PR accepted"
+    refs = f"{cell.BASE}\trefs/heads/main\n{cell.HEAD}\trefs/pull/17162/head\n{cell.MERGE}\trefs/pull/17162/merge\n"
+    with patch.object(subprocess, "check_output", return_value=refs):
+        cell.live_refs()
+    with patch.object(subprocess, "check_output", return_value=refs.replace(cell.BASE, cell.HEAD, 1)):
+        try:
+            cell.live_refs()
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Advanced main accepted with a stale PR merge ref")
+    with TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        capture = (cell.workload.HERE / "capture_console.py").read_text()
+        for name, content in cell.wrap_phase({"capture.py": capture}, "build",
+                                              'exec bash "$(dirname "$0")/build.sh"').items():
+            (work / name).write_text(content)
+        (work / "build.sh").write_text("exit 23")
+        args = [sys.executable, "-IB", str(work / "capture.py"), str(work / "log"), "bash"]
+        assert subprocess.run([*args, str(work / "build.sh")], timeout=10).returncode == 23
+        assert subprocess.run([*args, str(work / "other.sh")], timeout=10,
+                              stderr=subprocess.DEVNULL).returncode != 0
     for outcome in ("pass", "skipped", "wrong case", "seed failure"):
         cycle(candidate, outcome)

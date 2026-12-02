@@ -8,6 +8,12 @@ on:
 
 permissions: {contents: read}
 
+# Update all three pins together, after reviewing the canonical PR head.
+env:
+  BASE_SHA: 'bc34f8709443ea3293d0ebbed696dacad2e93bef'
+  REVIEWED_HEAD: 'b2246ce9ee18fa02718f6cf7221a957d0d00e81b'
+  MERGE_SHA: 'ab5dad2893550e99edcd24dd35271e0eed53f1c3'
+
 jobs:
   offline:
     if: github.repository == 'pxLi/cudf-spark'
@@ -17,20 +23,28 @@ jobs:
       - uses: &checkout actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with: {path: control, persist-credentials: false}
       - uses: *checkout
+        with: &reviewed
+          repository: NVIDIA/cudf-spark
+          ref: ${{ env.REVIEWED_HEAD }}
+          path: reviewed
+          persist-credentials: false
+      - uses: *checkout
         with: &candidate
           repository: NVIDIA/cudf-spark
-          ref: ce575b3891f0233983f3a924ca73f83cceb5c1cb
+          ref: ${{ env.MERGE_SHA }}
           path: candidate
+          fetch-depth: 2
           persist-credentials: false
       - name: Check lifecycle, workload, cleanup and standalone selection without credentials
-        working-directory: control
+        working-directory: reviewed
         run: |
           /usr/bin/python3 -IB -m unittest discover -s .github/workflows/databricks-ci
-          /usr/bin/python3 -IB -m unittest discover -s jenkins/databricks/tests
-          /usr/bin/python3 -IB .github/workflows/fork-validation/v2_cell.py offline
+          /usr/bin/python3 -IB -m unittest discover -s jenkins/databricks/tests -p '*test*.py'
+          /usr/bin/python3 -IB ../control/.github/workflows/fork-validation/v2_cell.py offline
 
   aws2:
     needs: offline
+    permissions: {contents: read, pull-requests: read}
     if: >-
       github.repository == 'pxLi/cudf-spark' && github.event_name == 'push' &&
       github.ref == 'refs/heads/validation/gpu-ci-17162-20261127' &&
@@ -43,13 +57,16 @@ jobs:
       - uses: *checkout
         with: {ref: '${{ github.sha }}', path: control, persist-credentials: false}
       - uses: *checkout
+        with: *reviewed
+      - uses: *checkout
         with: *candidate
       - name: Verify inputs before exposing the protected credentials
         run: |
           /usr/bin/python3 -IB -c 'import requests'
           /usr/bin/python3 -IB control/.github/workflows/fork-validation/v2_cell.py preflight
-        env:
+        env: &pins
           FORK_DB_V2_SHA: ${{ vars.FORK_DB_V2_SHA }}
+          GH_TOKEN: ${{ github.token }}
       - name: Prepare the released Maven plugin seed in isolated fork storage
         id: seed
         timeout-minutes: 8
@@ -57,6 +74,9 @@ jobs:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
         run: bash control/.github/workflows/fork-validation/seed_release.sh
+      - name: Recheck canonical source after seed preparation, before allocating
+        env: *pins
+        run: /usr/bin/python3 -IB control/.github/workflows/fork-validation/v2_cell.py preflight
       - name: Run one AWS2 build and targeted test
         id: cell
         timeout-minutes: 155
