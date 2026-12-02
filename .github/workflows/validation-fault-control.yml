@@ -1,0 +1,54 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+name: One failure control
+on:
+  workflow_call:
+    inputs:
+      fault: {type: string, required: true}
+permissions: {contents: read}
+jobs:
+  workload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      verified: ${{ steps.verify.outputs.verified }}
+    env:
+      FAULT: ${{ inputs.fault }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: {persist-credentials: false, fetch-depth: 2}
+      - name: Prepare isolated Maven and pytest fixture
+        run: bash .github/workflows/validation-fault/control.sh setup
+      - name: Run pinned IT launcher (expected failure)
+        id: work
+        run: bash .github/workflows/validation-fault/control.sh run
+      - name: Verify failure reason, case evidence and absence of fallback
+        id: verify
+        if: '!cancelled() && steps.work.outcome == ''failure'''
+        run: bash .github/workflows/validation-fault/control.sh verify
+      - name: Upload original failure log and any staged JUnit
+        if: '!cancelled() && steps.work.outcome == ''failure'''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ${{ inputs.fault }}-failure-evidence
+          path: |
+            ${{ runner.temp }}/negative/workload.log
+            ${{ runner.temp }}/negative/target/gpu-it-junit/
+          retention-days: 3
+  gate:
+    if: always() && !cancelled()
+    needs: workload
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with: {persist-credentials: false}
+      - name: Confirm upstream failure was the intended fault
+        env:
+          VERIFIED: ${{ needs.workload.outputs.verified }}
+          LANE_RESULT: ${{ needs.workload.result }}
+        run: test "$VERIFIED:$LANE_RESULT" = true:failure
+      - name: Run pinned standalone result gate (expected failure)
+        env:
+          LANE_RESULT: ${{ needs.workload.result }}
+        run: python3 -I .github/workflows/validation-fault/gate.py

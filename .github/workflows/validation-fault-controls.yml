@@ -1,0 +1,15 @@
+# Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+name: Fork GPU CI failure controls
+on:
+  push:
+    branches: [validation/17162-fault-controls-e3ad431]
+permissions: {contents: read}
+jobs:
+  exercise:
+    if: github.repository == 'pxLi/cudf-spark'
+    strategy:
+      fail-fast: false
+      matrix: {fault: [build, test]}
+    uses: ./.github/workflows/validation-fault-control.yml
+    with: {fault: '${{ matrix.fault }}'}
