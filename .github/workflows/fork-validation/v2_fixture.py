@@ -125,25 +125,23 @@ def exercise(candidate):
     pr = {"number": 17162, "id": 5505730976, "state": "open", "mergeable": True,
           "base": {"ref": "main", "repo": {"full_name": "NVIDIA/cudf-spark"}, "sha": cell.BASE},
           "head": {"sha": cell.HEAD}, "merge_commit_sha": cell.MERGE}
-    for changes in ({}, {"id": 1}, {"state": "closed"}, {"head": {"sha": cell.BASE}},
-                    {"merge_commit_sha": cell.BASE}, {"base": {**pr["base"], "sha": cell.HEAD}}):
-        with patch.object(subprocess, "check_output", return_value=json.dumps({**pr, **changes})):
+    refs = f"{cell.BASE}\trefs/heads/main\n{cell.HEAD}\trefs/pull/17162/head\n{cell.MERGE}\trefs/pull/17162/merge\n"
+    stale = {"base": {**pr["base"], "sha": "a" * 40}}
+    for changes in ({}, stale):
+        with patch.object(subprocess, "check_output", side_effect=[json.dumps({**pr, **changes}), refs]):
+            cell.live_pr()
+    for changes, git_refs in [
+            ({"id": 1}, refs), ({"state": "closed"}, refs), ({"head": {"sha": cell.BASE}}, refs),
+            ({"merge_commit_sha": cell.BASE}, refs), ({"base": {**pr["base"], "sha": None}}, refs),
+            ({"base": {**stale["base"], "ref": "other"}}, refs),
+            *((stale, refs.replace(pin, "b" * 40)) for pin in (cell.BASE, cell.HEAD, cell.MERGE))]:
+        with patch.object(subprocess, "check_output", side_effect=[json.dumps({**pr, **changes}), git_refs]):
             try:
                 cell.live_pr()
             except ValueError:
-                assert changes
+                pass
             else:
-                assert not changes, "Stale or unrelated PR accepted"
-    refs = f"{cell.BASE}\trefs/heads/main\n{cell.HEAD}\trefs/pull/17162/head\n{cell.MERGE}\trefs/pull/17162/merge\n"
-    with patch.object(subprocess, "check_output", return_value=refs):
-        cell.live_refs()
-    with patch.object(subprocess, "check_output", return_value=refs.replace(cell.BASE, cell.HEAD, 1)):
-        try:
-            cell.live_refs()
-        except ValueError:
-            pass
-        else:
-            raise AssertionError("Advanced main accepted with a stale PR merge ref")
+                raise AssertionError("Stale or unrelated PR or Git ref accepted")
     with TemporaryDirectory() as tmp:
         work = Path(tmp)
         capture = (cell.workload.HERE / "capture_console.py").read_text()

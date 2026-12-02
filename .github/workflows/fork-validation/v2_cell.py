@@ -108,14 +108,12 @@ def live_pr():
                                             timeout=20))
     if (pr["number"] != 17162 or pr["id"] != 5505730976 or pr["state"] != "open"
             or pr["base"]["repo"]["full_name"] != "NVIDIA/cudf-spark" or pr["base"]["ref"] != "main"
-            or (pr["base"]["sha"], pr["head"]["sha"], pr["merge_commit_sha"]) != (BASE, HEAD, MERGE)
+            or not re.fullmatch(r"[0-9a-f]{40}", pr["base"].get("sha") or "")
+            or (pr["head"]["sha"], pr["merge_commit_sha"]) != (HEAD, MERGE)
             or pr["mergeable"] is not True):
         raise ValueError("Canonical PR #17162 has moved or is not ready; review and repin before allocation")
-
-
-def live_refs():
     refs = {"refs/heads/main": BASE, "refs/pull/17162/head": HEAD, "refs/pull/17162/merge": MERGE}
-    # The merge ref can lag behind main even when the PR API still reports a ready merge.
+    # The PR base field can lag; use the actual target ref and the locally verified merge parents.
     lines = subprocess.check_output(["git", "ls-remote", "--refs", "https://github.com/NVIDIA/cudf-spark.git", *refs],
                                     text=True, timeout=30, env=workload.CLEAN_ENV)
     if {ref: sha for sha, ref in (line.split() for line in lines.splitlines())} != refs:
@@ -227,7 +225,6 @@ def main():
     if op == "preflight":
         project_checkout(candidate)
         live_pr()
-        live_refs()
         if attempts.discover(candidate, SOURCE["revision"]).get("17.3") != "4.0.0":
             raise ValueError("Pilot requires the pinned DBR 17.3 / Spark 4.0.0 profile")
         return

@@ -10,9 +10,9 @@ permissions: {contents: read}
 
 # Update all three pins together, after reviewing the canonical PR head.
 env:
-  BASE_SHA: 'bc34f8709443ea3293d0ebbed696dacad2e93bef'
-  REVIEWED_HEAD: 'e3ad431fbe82ade9d750614b6d65230979bebf3e'
-  MERGE_SHA: 'a5341fb5a7e3720e9dc9d458c4ec86114755c774'
+  BASE_SHA: 'eed18e2eb768db030a3f1a4f1fdc63babf264aa2'
+  REVIEWED_HEAD: '8cbed59fe8afa7000ce0574afbf8a1b5eac05c23'
+  MERGE_SHA: '8179dcbd5963c08f566f416c9540de824443e0de'
 
 jobs:
   offline:
