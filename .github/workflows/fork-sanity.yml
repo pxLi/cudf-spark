@@ -1,0 +1,50 @@
+name: Native DB matrix cleanup fixture
+on:
+  push:
+    branches: [validate-gpu-db-cleanup-20261204]
+permissions: {}
+
+jobs:
+  cell:
+    name: Databricks ${{ matrix.runtime }} / CI_PART${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: ['90.1', '90.2']
+        part: [1, 2]
+    steps:
+      - name: Build and test on Databricks
+        env:
+          FAIL_WORK: ${{ matrix.runtime == '90.2' && matrix.part == 2 && github.run_attempt == 1 }}
+        run: |
+          test "$FAIL_WORK" = false || { echo 'Injected workload failure'; exit 1; }
+      - name: Attempt cluster cleanup
+        id: teardown
+        if: always()
+        continue-on-error: true
+        env:
+          FAIL_CLEANUP: ${{ matrix.runtime == '90.1' && matrix.part == 1 }}
+        run: |
+          test "$FAIL_CLEANUP" = false || { echo 'Injected cleanup failure'; exit 1; }
+      - name: Confirm cluster cleanup
+        if: always() && steps.teardown.outcome == 'success'
+        run: echo 'Cleanup confirmed'
+      - name: Report unconfirmed cleanup
+        if: always() && steps.teardown.outcome == 'failure'
+        run: |
+          echo '::warning::Cluster cleanup was not confirmed. See the hourly cleanup workflow.'
+          echo 'Cluster cleanup was not confirmed.' >> "$GITHUB_STEP_SUMMARY"
+
+  gate:
+    name: GPU CI gate
+    if: always()
+    needs: cell
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check actual matrix outcome
+        env:
+          WORKLOAD: ${{ needs.cell.result }}
+        run: test "$WORKLOAD" = success
